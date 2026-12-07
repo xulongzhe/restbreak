@@ -102,24 +102,12 @@ func (o *Overlay) Show() error {
 	}
 
 	for i, m := range monitors {
-		p := &overlayPane{mon: m, img: shots[i]}
-		p.hwnd = win32.CreateWindowEx(
-			win32.WS_EX_TOPMOST|win32.WS_EX_TOOLWINDOW|win32.WS_EX_CONTROLPARENT,
-			overlayClassName, "休息中",
-			win32.WS_POPUP|win32.WS_VISIBLE|win32.WS_CLIPCHILDREN,
-			m.Rect.Left, m.Rect.Top, m.Rect.Width(), m.Rect.Height(),
-			0, 0, win32.GetModuleHandle())
-		if p.hwnd == 0 {
-			p.img.free()
-			continue
-		}
-		o.panes = append(o.panes, p)
-		o.byHwnd[p.hwnd] = p
-		if m.Primary || o.primary == nil {
-			o.primary = p
-		}
+		o.addPane(m, shots[i])
 	}
 	if o.primary == nil {
+		for _, s := range shots {
+			s.free()
+		}
 		o.hideResources()
 		return fmt.Errorf("一块屏幕都没盖住")
 	}
@@ -145,6 +133,87 @@ func (o *Overlay) Show() error {
 		return fmt.Errorf("有屏幕没能冻结：%v", failed)
 	}
 	return nil
+}
+
+// addPane 在一块屏幕上铺遮罩。传进来的截图已经被抓好了。
+func (o *Overlay) addPane(m Monitor, s *shot) *overlayPane {
+	p := &overlayPane{mon: m, img: s}
+	p.hwnd = win32.CreateWindowEx(
+		win32.WS_EX_TOPMOST|win32.WS_EX_TOOLWINDOW|win32.WS_EX_CONTROLPARENT,
+		overlayClassName, "休息中",
+		win32.WS_POPUP|win32.WS_VISIBLE|win32.WS_CLIPCHILDREN,
+		m.Rect.Left, m.Rect.Top, m.Rect.Width(), m.Rect.Height(),
+		0, 0, win32.GetModuleHandle())
+	if p.hwnd == 0 {
+		s.free()
+		return nil
+	}
+	o.panes = append(o.panes, p)
+	o.byHwnd[p.hwnd] = p
+	if m.Primary || o.primary == nil {
+		o.primary = p
+	}
+	return p
+}
+
+// refill 处理休息期间插拔显示器：新插上的屏幕补一层遮罩，
+// 拔掉的屏幕把对应窗口收掉。不这样做的话，新屏幕会明晃晃地露在遮罩外面。
+func (o *Overlay) refill() {
+	if !o.active {
+		return
+	}
+	monitors := EnumMonitors()
+	key := func(r win32.RECT) [2]int32 { return [2]int32{r.Left, r.Top} }
+
+	live := make(map[[2]int32]bool, len(monitors))
+	for _, m := range monitors {
+		live[key(m.Rect)] = true
+	}
+
+	kept := o.panes[:0]
+	for _, p := range o.panes {
+		if live[key(p.mon.Rect)] {
+			kept = append(kept, p)
+			continue
+		}
+		win32.DestroyWindow(p.hwnd)
+		p.img.free()
+		delete(o.byHwnd, p.hwnd)
+		if o.primary == p {
+			o.primary = nil
+		}
+	}
+	o.panes = kept
+
+	covered := make(map[[2]int32]bool, len(o.panes))
+	for _, p := range o.panes {
+		covered[key(p.mon.Rect)] = true
+	}
+	for _, m := range monitors {
+		if covered[key(m.Rect)] {
+			continue
+		}
+		// 只抓新屏幕那块区域：其他屏幕已经被自己的遮罩盖着，抓了也没用。
+		s, err := capture(m.Rect)
+		if err != nil {
+			logf("新屏幕冻不住（%d,%d）：%v", m.Rect.Left, m.Rect.Top, err)
+			continue
+		}
+		o.addPane(m, s)
+	}
+
+	if o.primary == nil {
+		if len(o.panes) == 0 {
+			o.Hide()
+			return
+		}
+		o.primary = o.panes[0]
+		// 原来那块屏被拔了，计时器得挂到新的主屏窗口上，否则倒计时不再刷新。
+		win32.SetTimer(o.primary.hwnd, idTimerCountdown, 1000)
+		win32.ForceForeground(o.primary.hwnd)
+	}
+	o.Repaint()
+	logf("显示器变化后重新铺遮罩：%d 块屏幕", len(o.panes))
 }
 
 // Hide 撤掉遮罩，桌面立刻回到原样。
@@ -232,6 +301,10 @@ func (o *Overlay) handleMessage(hwnd win32.HWND, msg uint32, wparam, lparam uint
 		return 0, true
 	case win32.WM_ERASEBKGND:
 		return 1, true
+	case win32.WM_DISPLAYCHANGE:
+		// 休息中插拔显示器 / 改分辨率：系统会广播这条消息，按新布局补齐遮罩。
+		o.refill()
+		return 0, true
 	case win32.WM_TIMER:
 		if wparam == idTimerCountdown {
 			o.Repaint()

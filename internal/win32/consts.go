@@ -61,6 +61,7 @@ const (
 	WM_RBUTTONUP      = 0x0205
 	WM_HOTKEY         = 0x0312
 	WM_DPICHANGED     = 0x02E0
+	WM_DISPLAYCHANGE  = 0x007E
 	WM_APP            = 0x8000
 )
 
