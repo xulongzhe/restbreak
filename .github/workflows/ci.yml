@@ -52,8 +52,13 @@ jobs:
         run: go build -trimpath -ldflags "-H windowsgui -s -w" -o RestBreak.exe ./cmd/restbreak
       - name: 确认产物是个不带控制台的 exe
         run: |
-          $bytes = Get-Content -Path RestBreak.exe -Encoding Byte -TotalCount 2
-          if ($bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) { throw "产物不是 PE 文件" }
+          $b = [System.IO.File]::ReadAllBytes("RestBreak.exe")
+          if ($b[0] -ne 0x4D -or $b[1] -ne 0x5A) { throw "产物不是 PE 文件" }
+          # PE 头里子系统为 2 表示图形界面（不弹黑窗口），3 表示控制台。
+          $peOffset = [BitConverter]::ToInt32($b, 0x3C)
+          $subsystem = [BitConverter]::ToUInt16($b, $peOffset + 0x5C)
+          "PE 子系统 = $subsystem（2 是图形界面，3 是控制台）"
+          if ($subsystem -ne 2) { throw "产物还带着控制台窗口" }
           Get-Item RestBreak.exe | Select-Object Name, Length
       - uses: actions/upload-artifact@v4
         with:
