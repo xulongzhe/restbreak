@@ -1,0 +1,14 @@
+# 编译产物
+/RestBreak.exe
+/dist/
+*.exe
+
+# 编辑器与系统
+.DS_Store
+*.swp
+.idea/
+.vscode/
+
+# 覆盖率与临时文件
+*.out
+*.log
