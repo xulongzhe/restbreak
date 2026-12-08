@@ -18,6 +18,12 @@ for tool in "$WINE" Xvfb import convert; do
   command -v "$tool" >/dev/null 2>&1 || { echo "缺少 $tool，先装上再来"; exit 1; }
 done
 
+# 界面库（Fyne）要 CGO，交叉编译 Windows 版得带上 MinGW 的编译器。
+if ! command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
+  echo "缺少交叉编译工具：sudo apt install gcc-mingw-w64-x86-64" >&2
+  exit 1
+fi
+
 mkdir -p "$OUT"
 
 # 用一个一次性的 Wine 前缀：每次都干净，也不会动你自己平时用的那份。
@@ -35,7 +41,8 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 echo "==> 编译"
-GOOS=windows GOARCH=amd64 go build -trimpath -o "$OUT/RestBreak.exe" "$ROOT/cmd/restbreak"
+CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=x86_64-w64-mingw32-gcc \
+  go build -trimpath -o "$OUT/RestBreak.exe" "$ROOT/cmd/restbreak"
 
 echo "==> 起虚拟屏幕 $DISPLAY_NUM ($SCREEN)"
 Xvfb "$DISPLAY_NUM" -screen 0 "${SCREEN}x24" >"$OUT/xvfb.log" 2>&1 &
