@@ -29,6 +29,7 @@ type (
 // 常用常量。数值来自 Windows SDK 的 winuser.h / wingdi.h，改名只是为了好读。
 const (
 	IDC_ARROW       = 32512
+	IDC_HAND        = 32649
 	IDI_APPLICATION = 32512
 )
 
@@ -136,25 +137,29 @@ const (
 
 // 输入相关。
 const (
-	WH_KEYBOARD_LL    = 2
-	WM_KEYUP_         = 0x0101
-	LLKHF_UP          = 0x80
-	VK_LWIN           = 0x5B
-	VK_RWIN           = 0x5C
-	VK_TAB            = 0x09
-	VK_ESCAPE         = 0x1B
-	VK_F4             = 0x73
-	VK_MENU           = 0x12 // Alt
-	VK_CONTROL        = 0x11
-	VK_SHIFT          = 0x10
-	VK_RETURN         = 0x0D
-	VK_APPS           = 0x5D
-	VK_U              = 0x55
-	MOD_ALT           = 0x0001
-	MOD_CONTROL       = 0x0002
-	MOD_SHIFT         = 0x0004
-	MOD_NOREPEAT      = 0x4000
-	SM_CMONITORS      = 80
+	WH_KEYBOARD_LL = 2
+	WM_KEYUP_      = 0x0101
+	LLKHF_UP       = 0x80
+	VK_LWIN        = 0x5B
+	VK_RWIN        = 0x5C
+	VK_TAB         = 0x09
+	VK_ESCAPE      = 0x1B
+	VK_F4          = 0x73
+	VK_MENU        = 0x12 // Alt
+	VK_CONTROL     = 0x11
+	VK_SHIFT       = 0x10
+	VK_RETURN      = 0x0D
+	VK_APPS        = 0x5D
+	VK_U           = 0x55
+	MOD_ALT        = 0x0001
+	MOD_CONTROL    = 0x0002
+	MOD_SHIFT      = 0x0004
+	MOD_NOREPEAT   = 0x4000
+	SM_CMONITORS   = 80
+	// 小图标的标准尺寸（托盘、标题栏用的就是这个）。
+	// 高 DPI 下会变成 20、24 甚至 32，所以要问系统，不能写死。
+	SM_CXSMICON       = 49
+	SM_CYSMICON       = 50
 	MDT_EFFECTIVE_DPI = 0
 )
 

@@ -29,7 +29,7 @@ func EnumMonitors() []Monitor {
 		})
 		return true
 	})
-	// 主屏挪到第一个：按钮和密码框只放在主屏上。
+	// 主屏挪到第一个：状态条只画在主屏上，副屏保持干净。
 	for i, m := range out {
 		if m.Primary && i > 0 {
 			out[0], out[i] = out[i], out[0]

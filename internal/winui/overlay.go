@@ -253,7 +253,7 @@ func (o *Overlay) KeepOnTop() {
 	}
 	fg := win32.GetForegroundWindow()
 	if fg != 0 && win32.WindowProcessID(fg) == win32.CurrentProcessID() {
-		return // 前台还是我们自己的窗口（比如密码框），别抢回来
+		return // 前台还是我们自己的窗口，别抢回来
 	}
 	for _, p := range o.panes {
 		win32.SetWindowPos(p.hwnd, win32.HWND(win32.HWND_TOPMOST), 0, 0, 0, 0,
@@ -312,7 +312,7 @@ func (o *Overlay) handleMessage(hwnd win32.HWND, msg uint32, wparam, lparam uint
 			return 0, true
 		}
 	case win32.WM_LBUTTONUP:
-		// 点状态条 = 想提前结束，去要密码。
+		// 点状态条 = 想提前结束。
 		if p != nil && p == o.primary && o.hitBar(p, lparam) {
 			o.app.requestEndViaMessage()
 			return 0, true

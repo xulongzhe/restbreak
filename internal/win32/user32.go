@@ -66,6 +66,7 @@ var (
 	pDestroyIcon         = user32.NewProc("DestroyIcon")
 	pLoadCursor          = user32.NewProc("LoadCursorW")
 	pLoadIcon            = user32.NewProc("LoadIconW")
+	pLoadImage           = user32.NewProc("LoadImageW")
 	pSetProcessDpiAware  = user32.NewProc("SetProcessDpiAwarenessContext")
 	pGetDpiForWindow     = user32.NewProc("GetDpiForWindow")
 	pRegisterHotKey      = user32.NewProc("RegisterHotKey")
@@ -76,6 +77,7 @@ var (
 	pFillRect            = user32.NewProc("FillRect")
 	pScreenToClient      = user32.NewProc("ScreenToClient")
 	pGetWindowRect       = user32.NewProc("GetWindowRect")
+	pGetSysColor         = user32.NewProc("GetSysColor")
 
 	pCreateCompatibleDC     = gdi32.NewProc("CreateCompatibleDC")
 	pCreateCompatibleBitmap = gdi32.NewProc("CreateCompatibleBitmap")
@@ -265,11 +267,19 @@ func DrawText(hdc HDC, text string, rect *RECT, format uint32) int32 {
 // CreateIconFromResourceEx 从内存里的图标数据建一个图标句柄。
 // 图标格式是标准 .ico（一个 32 位 DIB，Vista 之后的系统都认）。
 func CreateIconFromResourceEx(data []byte) HICON {
+	return CreateIconFromResourceSize(data, 0)
+}
+
+// CreateIconFromResourceSize 建图标，并指明想要多大。
+//
+// 明确告诉系统尺寸，它就会按这个尺寸去准备像素，而不是事后再缩一遍。
+// size 传 0 表示用位图头里写的原尺寸。
+func CreateIconFromResourceSize(data []byte, size int) HICON {
 	if len(data) == 0 {
 		return 0
 	}
 	r, _, _ := pCreateIconFromRes.Call(ptr(unsafe.Pointer(&data[0])), uintptr(len(data)),
-		1, 0x00030000, 0, 0, LR_DEFAULTCOLOR)
+		1, 0x00030000, uintptr(size), uintptr(size), LR_DEFAULTCOLOR)
 	return HICON(r)
 }
 
@@ -282,6 +292,28 @@ func LoadCursor(id uintptr) HCURSOR {
 
 func LoadIcon(id uintptr) HICON {
 	r, _, _ := pLoadIcon.Call(0, id)
+	return HICON(r)
+}
+
+// LoadIconSized 从 exe 里取指定边长的图标。
+//
+// 和 LoadIcon 的区别：LoadIcon 只会拿资源里最大的那张（256×256），
+// 塞进标题栏这种十几像素的位置时由系统临时缩小，边缘就是台阶。
+// 这里明确告诉系统「我要 size×size 的」，系统会挑尺寸最接近的那张来用，
+// 缩放比例干净得多。
+//
+// 返回的句柄由系统托管，调用方不要销毁。
+func LoadIconSized(id uintptr, size int) HICON {
+	if size <= 0 {
+		return LoadIcon(id)
+	}
+	// LR_SHARED：资源管理器、标题栏、任务栏会反复要同一个图标，
+	// 不加这个标志每次都新建一份，是不必要的开销。
+	const (
+		imageIcon = 1
+		lrShared  = 0x00008000
+	)
+	r, _, _ := pLoadImage.Call(0, id, imageIcon, uintptr(size), uintptr(size), lrShared)
 	return HICON(r)
 }
 
@@ -318,6 +350,13 @@ func UnregisterHotKey(hwnd HWND, id int32) {
 func GetAsyncKeyState(vk int32) bool {
 	r, _, _ := pGetAsyncKeyState.Call(uintptr(vk))
 	return int16(r) < 0
+}
+
+// GetSysColor 取系统配色，参数是 COLOR_ 开头的编号。
+// 用系统的颜色，深色模式下窗口才不会一块白一块黑。
+func GetSysColor(index int32) uint32 {
+	r, _, _ := pGetSysColor.Call(uintptr(index))
+	return uint32(r)
 }
 
 func GetSystemMetrics(index int32) int32 {
@@ -415,4 +454,16 @@ func GetLastInputInfo() (uint32, bool) {
 func GetModuleHandle() HINSTANCE {
 	r, _, _ := pGetModuleHandle.Call(0)
 	return HINSTANCE(r)
+}
+
+// RegisterWindowMessage 注册一条自定义的系统广播消息，返回消息号。
+// 名字固定时，同一台机器上的所有程序拿到的号都一样，这是程序间约定俗成的通知方式。
+func RegisterWindowMessage(name string) uint32 {
+	p := user32.NewProc("RegisterWindowMessageW")
+	np, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		return 0
+	}
+	r, _, _ := p.Call(uintptr(unsafe.Pointer(np)))
+	return uint32(r)
 }

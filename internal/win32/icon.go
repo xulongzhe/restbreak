@@ -2,120 +2,84 @@
 
 package win32
 
-import (
-	"encoding/binary"
-	"math"
-)
+import "github.com/xulongzhe/restbreak/internal/icon"
 
 // MakeTrayIcon 现场画一个托盘图标：蓝色圆底 + 两根白色竖杠（暂停/休息的意思）。
-// 好处是仓库里不用放二进制资源文件，换颜色改一行就行。
-func MakeTrayIcon(size int) HICON {
+// 好处是这个图标和 exe 上那个是同一份代码画的，不会两边不一致。
+//
+// 返回的句柄如果是自己建的，调用方负责 DestroyIcon；退回系统自带图标时不能销毁它，
+// 所以同时返回 owned 告诉调用方这个句柄归不归自己管。
+func MakeTrayIcon(size int) (ico HICON, owned bool) {
 	if size <= 0 {
 		size = 32
 	}
-	return CreateIconFromResourceEx(buildICO(size))
+	// 系统要的是图标里的「图像数据」，不是完整的 .ico 文件。
+	// 完整 .ico 前面有文件头（目录项之后才是图像），整块喂进去会被当成坏的位图头，
+	// 返回 0 —— 托盘就什么也显示不出来。
+	if h := CreateIconFromResourceEx(icon.DIB(size)); h != 0 {
+		return h, true
+	}
+	// 自建图标失败也要有东西显示：退回系统自带的应用程序图标。
+	// 托盘少个图标用户还能用菜单，托盘空着程序就彻底失联了。
+	if h := LoadIcon(IDI_APPLICATION); h != 0 {
+		return h, false
+	}
+	return 0, false
 }
 
-// 图标配色。
-var (
-	iconBlue  = [3]float64{0x2F, 0x6F, 0xEB}
-	iconWhite = [3]float64{0xFF, 0xFF, 0xFF}
-)
-
-// buildICO 生成 32 位带 alpha 的 .ico 字节流。
-func buildICO(size int) []byte {
-	px := make([]byte, size*size*4) // BGRA，自顶向下
-	const ss = 4                    // 每个像素 4x4 采样，边缘就不会有锯齿
-	cx, cy := float64(size)/2, float64(size)/2
-	radius := float64(size) * 0.48
-	// 两根竖杠的位置（按比例，换个尺寸也不会变形）。
-	barW := float64(size) * 0.11
-	barH := float64(size) * 0.42
-	barGap := float64(size) * 0.07
-	barTop := cy - barH/2
-
-	inCircle := func(x, y float64) bool {
-		dx, dy := x-cx, y-cy
-		return math.Hypot(dx, dy) <= radius
+// LoadAppIcon 取标题栏、任务栏用的那个程序图标。
+//
+// 这里必须按「小图标」的真实尺寸去取，不能用 LoadIcon 抓整容量的大图：
+// 256×256 的图缩到标题栏那十几像素，系统是临时算的，边缘全是台阶。
+// 交给系统的尺寸越接近它要用的尺寸，画出来越干净。
+//
+// 返回的句柄由系统托管，不用也不该销毁。
+func LoadAppIcon(size int) HICON {
+	if size <= 0 {
+		size = TrayIconSize()
 	}
-	inBar := func(x, y float64) bool {
-		if y < barTop || y > barTop+barH {
-			return false
-		}
-		left := cx - barGap/2 - barW
-		right := cx + barGap/2
-		return (x >= left && x <= left+barW) || (x >= right && x <= right+barW)
+	// 资源号 1 是 assets/app.rc 里写死的。
+	if h := LoadIconSized(MakeIntResource(appIconResourceID), size); h != 0 {
+		return h
 	}
-
-	for y := 0; y < size; y++ {
-		for x := 0; x < size; x++ {
-			var circleHits, barHits int
-			for sy := 0; sy < ss; sy++ {
-				for sx := 0; sx < ss; sx++ {
-					fx := float64(x) + (float64(sx)+0.5)/ss
-					fy := float64(y) + (float64(sy)+0.5)/ss
-					if inCircle(fx, fy) {
-						circleHits++
-						if inBar(fx, fy) {
-							barHits++
-						}
-					}
-				}
-			}
-			if circleHits == 0 {
-				continue // 完全在圆外：保持全透明
-			}
-			alpha := float64(circleHits) / (ss * ss)
-			whiteMix := float64(barHits) / float64(circleHits)
-			r := iconBlue[0]*(1-whiteMix) + iconWhite[0]*whiteMix
-			g := iconBlue[1]*(1-whiteMix) + iconWhite[1]*whiteMix
-			b := iconBlue[2]*(1-whiteMix) + iconWhite[2]*whiteMix
-			i := (y*size + x) * 4
-			px[i+0] = byte(b)
-			px[i+1] = byte(g)
-			px[i+2] = byte(r)
-			px[i+3] = byte(alpha * 255)
-		}
+	if h, owned := MakeTrayIcon(size); owned {
+		return h
 	}
+	return 0
+}
 
-	// ICO 文件头：1 个图标的目录 + 图像数据。
-	const dirSize = 6 + 16
-	w, h := size, size
-	// BITMAPINFOHEADER 里高度要写成 2 倍（颜色位图 + 掩码位图各占一份）。
-	const biSize = 40
-	maskRow := ((w + 31) / 32) * 4 // 1bpp 掩码每行按 4 字节对齐
-	dataSize := biSize + w*h*4 + maskRow*h
+// appIconResourceID 是 exe 里图标的资源号，必须和 assets/app.rc 保持一致。
+const appIconResourceID = 1
 
-	buf := make([]byte, dirSize+dataSize)
-	le := binary.LittleEndian
-	// ICONDIR
-	le.PutUint16(buf[0:], 0)
-	le.PutUint16(buf[2:], 1) // 1 = 图标
-	le.PutUint16(buf[4:], 1) // 共 1 张
-	// ICONDIRENTRY（宽高写 0 表示 256）
-	buf[6] = byte(w)
-	buf[7] = byte(h)
-	buf[8] = 0
-	buf[9] = 0
-	le.PutUint16(buf[10:], 1)  // 平面数
-	le.PutUint16(buf[12:], 32) // 每像素位数
-	le.PutUint32(buf[14:], uint32(dataSize))
-	le.PutUint32(buf[18:], dirSize)
-
-	img := buf[dirSize:]
-	le.PutUint32(img[0:], biSize)
-	le.PutUint32(img[4:], uint32(w))
-	le.PutUint32(img[8:], uint32(h*2))
-	le.PutUint16(img[12:], 1)
-	le.PutUint16(img[14:], 32)
-	le.PutUint32(img[16:], 0) // BI_RGB
-	le.PutUint32(img[20:], uint32(w*h*4))
-	// 颜色位图按行倒着存（DIB 是左下角优先）。
-	base := biSize
-	for y := 0; y < h; y++ {
-		src := (h - 1 - y) * w * 4
-		copy(img[base+y*w*4:], px[src:src+w*4])
+// TrayIconSize 问系统托盘图标该画多大。
+//
+// 这个程序声明了每显示器 DPI 感知，所以系统返回的是当前缩放下的真实像素尺寸：
+// 100% 缩放是 16，125% 是 20，150% 是 24，200% 是 32。
+//
+// 按这个尺寸 1:1 画出来，系统就不需要缩放，边缘才是干净的 ——
+// 之前固定画 32×32 再让系统缩到 16，非整数比缩放会出锯齿。
+func TrayIconSize() int {
+	n := int(GetSystemMetrics(SM_CXSMICON))
+	if n < 16 {
+		n = 16
 	}
-	// 掩码区全 0：alpha 通道已经表达了透明度，掩码只在很老的系统上有用。
-	return buf
+	if n > 64 {
+		n = 64
+	}
+	return n
+}
+
+// MakeTrayRing 画一个带环形进度的托盘图标。
+// remaining 是「还剩多少」（0 到 1），state 决定颜色。
+func MakeTrayRing(size int, remaining float64, state icon.RingState) HICON {
+	if size <= 0 {
+		size = 32
+	}
+	if h := CreateIconFromResourceSize(icon.DIRring(size, remaining, state), size); h != 0 {
+		return h
+	}
+	if h, _ := MakeTrayIcon(size); h != 0 {
+		return h
+	}
+	return 0
 }
